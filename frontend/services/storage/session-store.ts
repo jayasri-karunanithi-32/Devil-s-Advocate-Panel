@@ -1,25 +1,18 @@
 import { SITE_CONFIG } from "@/config/site";
 import { generateId } from "@/lib/utils";
-import { MOCK_DEMO_SESSIONS } from "@/services/mock/demo-data";
 import type { PanelMessage, PitchSession, PitchSubmission } from "@/types";
 
 const STORAGE_KEY = "devil_pitch_sessions_v1";
 
 function readStorage(): PitchSession[] {
-  if (typeof window === "undefined") return MOCK_DEMO_SESSIONS;
+  if (typeof window === "undefined") return [];
   try {
     const raw = window.localStorage.getItem(STORAGE_KEY);
-    if (!raw) {
-      window.localStorage.setItem(
-        STORAGE_KEY,
-        JSON.stringify(MOCK_DEMO_SESSIONS)
-      );
-      return MOCK_DEMO_SESSIONS;
-    }
+    if (!raw) return [];
     const parsed = JSON.parse(raw) as PitchSession[];
-    return Array.isArray(parsed) ? parsed : MOCK_DEMO_SESSIONS;
+    return Array.isArray(parsed) ? parsed : [];
   } catch {
-    return MOCK_DEMO_SESSIONS;
+    return [];
   }
 }
 

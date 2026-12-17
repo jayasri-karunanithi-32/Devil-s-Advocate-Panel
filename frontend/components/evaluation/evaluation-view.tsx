@@ -33,15 +33,48 @@ import {
 } from "@/components/ui/card";
 import { Progress } from "@/components/ui/progress";
 import { Skeleton } from "@/components/ui/skeleton";
-import { useIsHydrated } from "@/hooks/use-sessions";
+import { useSession } from "@/hooks/use-sessions";
 import { formatDate } from "@/lib/utils";
-import { generateEvaluationFromSession } from "@/services/mock/demo-data";
-import { sessionStore } from "@/services/storage/session-store";
+import type { PitchEvaluation, PitchSession } from "@/types";
+
+function buildEvaluationFromSession(session: PitchSession): PitchEvaluation {
+  const agentMsgs = (agentId: string) =>
+    session.messages.filter((m) => m.authorType === "agent" && m.agentId === agentId);
+  const vcMsgs = agentMsgs("vc_agent");
+  const finMsgs = agentMsgs("finance_agent");
+  const mktMsgs = agentMsgs("market_agent");
+  const roundRatio = Math.min(session.currentRound / Math.max(session.maxRounds, 1), 1);
+  const overallScore = Math.min(95, Math.max(40, Math.round(roundRatio * 60 + (vcMsgs.length + finMsgs.length + mktMsgs.length) * 3)));
+
+  return {
+    id: `eval_${session.id}`,
+    sessionId: session.id,
+    startupName: session.pitch.startupName,
+    industry: session.pitch.industry,
+    overallScore,
+    readiness: (overallScore >= 75 ? "Ready for Seed" : "Needs Refinement") as PitchEvaluation["readiness"],
+    dimensions: [
+      { label: "Market", score: Math.min(95, 55 + mktMsgs.length * 10) },
+      { label: "Financials", score: Math.min(95, 55 + finMsgs.length * 10) },
+      { label: "VC Thesis", score: Math.min(95, 55 + vcMsgs.length * 10) },
+    ],
+    agentAssessments: {
+      vc_agent: { agentId: "vc_agent", score: Math.min(95, 55 + vcMsgs.length * 10), verdictSummary: vcMsgs[vcMsgs.length - 1]?.content ?? "No VC feedback recorded.", keyFindings: [] },
+      finance_agent: { agentId: "finance_agent", score: Math.min(95, 55 + finMsgs.length * 10), verdictSummary: finMsgs[finMsgs.length - 1]?.content ?? "No financial feedback recorded.", keyFindings: [] },
+      market_agent: { agentId: "market_agent", score: Math.min(95, 55 + mktMsgs.length * 10), verdictSummary: mktMsgs[mktMsgs.length - 1]?.content ?? "No market feedback recorded.", keyFindings: [] },
+    },
+    isMocked: false,
+    generatedAt: session.updatedAt,
+    strengths: [`Completed ${session.currentRound} of ${session.maxRounds} interrogation rounds`],
+    weaknesses: ["Address open questions raised during the panel session"],
+    majorRisks: ["Ensure all agent concerns are backed by verifiable metrics"],
+    recommendations: ["Review panel transcript and iterate on pitch assumptions"],
+  };
+}
 
 export function EvaluationView({ sessionId }: { sessionId: string }) {
-  const isLoaded = useIsHydrated();
-  const session = isLoaded ? sessionStore.getSession(sessionId) : undefined;
-  const evaluation = session ? generateEvaluationFromSession(session) : null;
+  const { session, isLoaded } = useSession(sessionId);
+  const evaluation = session ? buildEvaluationFromSession(session) : null;
 
   if (!isLoaded) {
     return (

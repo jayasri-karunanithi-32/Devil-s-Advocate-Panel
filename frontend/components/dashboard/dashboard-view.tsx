@@ -30,11 +30,24 @@ import {
 import { Badge } from "@/components/ui/badge";
 import { Skeleton } from "@/components/ui/skeleton";
 import { useSessions } from "@/hooks/use-sessions";
-import { generateEvaluationFromSession } from "@/services/mock/demo-data";
 import { formatDate } from "@/lib/utils";
 
+function computeSessionReadiness(session: {
+  currentRound: number;
+  maxRounds: number;
+  status: string;
+  messages: { authorType: string }[];
+}): number {
+  const agentReplies = session.messages.filter(
+    (m) => m.authorType === "agent"
+  ).length;
+  const roundRatio = Math.min(session.currentRound / Math.max(session.maxRounds, 1), 1);
+  const base = Math.round(roundRatio * 60 + Math.min(agentReplies * 3, 30));
+  return session.status === "completed" ? Math.max(base, 70) : Math.max(base, 20);
+}
+
 export function DashboardView() {
-  const { sessions, isLoaded } = useSessions();
+  const { sessions, isLoaded, error, refetch } = useSessions();
 
   const totalSessions = sessions.length;
   const activeSessions = sessions.filter((s) => s.status === "active").length;
@@ -42,26 +55,20 @@ export function DashboardView() {
     (s) => s.status === "completed"
   ).length;
 
-  const evaluations = sessions.map((s) => generateEvaluationFromSession(s));
+  const scores = sessions.map((s) => computeSessionReadiness(s));
   const avgScore =
-    evaluations.length > 0
-      ? Math.round(
-          evaluations.reduce((acc, e) => acc + e.overallScore, 0) /
-            evaluations.length
-        )
+    scores.length > 0
+      ? Math.round(scores.reduce((acc, val) => acc + val, 0) / scores.length)
       : 0;
 
-  const chartData = sessions.slice(0, 6).map((session) => {
-    const evaluation = generateEvaluationFromSession(session);
-    return {
-      name:
-        session.pitch.startupName.length > 14
-          ? `${session.pitch.startupName.slice(0, 14)}…`
-          : session.pitch.startupName,
-      score: evaluation.overallScore,
-      rounds: session.currentRound,
-    };
-  });
+  const chartData = sessions.slice(0, 6).map((session) => ({
+    name:
+      session.pitch.startupName.length > 14
+        ? `${session.pitch.startupName.slice(0, 14)}…`
+        : session.pitch.startupName,
+    score: computeSessionReadiness(session),
+    rounds: session.currentRound,
+  }));
 
   if (!isLoaded) {
     return (
@@ -74,6 +81,28 @@ export function DashboardView() {
           <Skeleton className="h-28" />
         </div>
         <Skeleton className="h-80 w-full" />
+      </div>
+    );
+  }
+
+  if (error) {
+    return (
+      <div className="mx-auto max-w-7xl px-4 py-10 sm:px-6 lg:px-8">
+        <Card className="border-destructive/40 bg-destructive/5">
+          <CardHeader>
+            <CardTitle className="text-lg text-primary">
+              Unable to load pitch sessions
+            </CardTitle>
+            <CardDescription className="text-secondary">
+              {error}
+            </CardDescription>
+          </CardHeader>
+          <CardContent>
+            <Button variant="outline" onClick={() => void refetch()}>
+              Retry
+            </Button>
+          </CardContent>
+        </Card>
       </div>
     );
   }
@@ -322,25 +351,28 @@ export function DashboardView() {
               <CardTitle>Previous Evaluation Summaries</CardTitle>
             </CardHeader>
             <CardContent className="divide-y divide-border p-0">
-              {evaluations.slice(0, 3).map((ev) => (
-                <Link
-                  key={ev.id}
-                  href={`/evaluation/${ev.sessionId}`}
-                  className="flex items-center justify-between p-4 hover:bg-surface/60 transition-colors"
-                >
-                  <div className="space-y-0.5 min-w-0 pr-3">
-                    <p className="text-sm font-medium text-primary truncate">
-                      {ev.startupName}
-                    </p>
-                    <p className="text-xs text-secondary truncate">
-                      {ev.readiness}
-                    </p>
-                  </div>
-                  <Badge variant={ev.overallScore >= 75 ? "success" : "gold"}>
-                    {ev.overallScore}/100
-                  </Badge>
-                </Link>
-              ))}
+              {sessions.slice(0, 3).map((session) => {
+                const score = computeSessionReadiness(session);
+                return (
+                  <Link
+                    key={session.id}
+                    href={`/evaluation/${session.id}`}
+                    className="flex items-center justify-between p-4 hover:bg-surface/60 transition-colors"
+                  >
+                    <div className="space-y-0.5 min-w-0 pr-3">
+                      <p className="text-sm font-medium text-primary truncate">
+                        {session.pitch.startupName}
+                      </p>
+                      <p className="text-xs text-secondary truncate">
+                        {session.pitch.industry}
+                      </p>
+                    </div>
+                    <Badge variant={score >= 75 ? "success" : "gold"}>
+                      {score}/100
+                    </Badge>
+                  </Link>
+                );
+              })}
             </CardContent>
           </Card>
         </div>

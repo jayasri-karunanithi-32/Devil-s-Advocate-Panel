@@ -20,24 +20,17 @@ import { Button } from "@/components/ui/button";
 import { Progress } from "@/components/ui/progress";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Textarea } from "@/components/ui/textarea";
-import { useIsHydrated } from "@/hooks/use-sessions";
+import { useSession } from "@/hooks/use-sessions";
 import { cn, formatDate, formatTime, generateId } from "@/lib/utils";
 import { ApiError } from "@/services/api/client";
 import { formatFollowUpPrompt, panelApi } from "@/services/api/panel";
-import { sessionStore } from "@/services/storage/session-store";
-import type { PanelMessage, PitchSession } from "@/types";
+import type { PanelMessage } from "@/types";
 
 type TargetAudienceMode = "all" | AgentId;
 
 export function PanelRoom({ sessionId }: { sessionId: string }) {
   const router = useRouter();
-  const isLoaded = useIsHydrated();
-  const [sessionOverride, setSessionOverride] = useState<PitchSession | null>(
-    null
-  );
-  const session = isLoaded
-    ? (sessionOverride ?? sessionStore.getSession(sessionId) ?? null)
-    : null;
+  const { session, isLoaded, setSession } = useSession(sessionId);
 
   const [replyText, setReplyText] = useState("");
   const [targetMode, setTargetMode] = useState<TargetAudienceMode>("all");
@@ -92,7 +85,7 @@ export function PanelRoom({ sessionId }: { sessionId: string }) {
       let agentMessages: PanelMessage[] = [];
 
       if (targetMode === "all") {
-        const analysis = await panelApi.analyzePitch(prompt);
+        const analysis = await panelApi.analyzePitch(prompt, session.id);
         const respTime = new Date().toISOString();
         agentMessages = analysis.responses.map((res) => ({
           id: generateId("msg"),
@@ -104,7 +97,11 @@ export function PanelRoom({ sessionId }: { sessionId: string }) {
           createdAt: respTime,
         }));
       } else {
-        const single = await panelApi.chatWithAgent(targetMode, prompt);
+        const single = await panelApi.chatWithAgent(
+          targetMode,
+          prompt,
+          session.id
+        );
         agentMessages = [
           {
             id: generateId("msg"),
@@ -121,15 +118,13 @@ export function PanelRoom({ sessionId }: { sessionId: string }) {
       const nextStatus =
         nextRound >= session.maxRounds ? "completed" : session.status;
 
-      const updated = sessionStore.appendMessages(
-        session.id,
-        [founderMessage, ...agentMessages],
-        { nextRound, status: nextStatus }
-      );
+      const updated = await panelApi.updateSession(session.id, {
+        messages: [...session.messages, founderMessage, ...agentMessages],
+        currentRound: nextRound,
+        status: nextStatus,
+      });
 
-      if (updated) {
-        setSessionOverride(updated);
-      }
+      setSession(updated);
       setReplyText("");
     } catch (error) {
       // Preserve replyText on error so founder never loses their defense
@@ -146,14 +141,16 @@ export function PanelRoom({ sessionId }: { sessionId: string }) {
     }
   }
 
-  function handleConcludeSession() {
+  async function handleConcludeSession() {
     if (!session) return;
-    const updated = sessionStore.updateSession(session.id, (prev) => ({
-      ...prev,
-      status: "completed",
-      updatedAt: new Date().toISOString(),
-    }));
-    if (updated) setSessionOverride(updated);
+    try {
+      const updated = await panelApi.updateSession(session.id, {
+        status: "completed",
+      });
+      setSession(updated);
+    } catch {
+      // Proceed to evaluation view even if status update fails
+    }
     router.push(`/evaluation/${session.id}`);
   }
 

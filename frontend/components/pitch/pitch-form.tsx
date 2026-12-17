@@ -17,7 +17,6 @@ import {
 } from "@/lib/validation/pitch";
 import { formatPitchPrompt, panelApi } from "@/services/api/panel";
 import { ApiError } from "@/services/api/client";
-import { sessionStore } from "@/services/storage/session-store";
 import { generateId } from "@/lib/utils";
 import { Button } from "@/components/ui/button";
 import {
@@ -76,7 +75,7 @@ export function PitchSubmissionForm() {
         })
       );
 
-      const session = sessionStore.createSession(values, roundOneMessages);
+      const session = await panelApi.createSession(values, roundOneMessages);
       setCreatedSessionId(session.id);
 
       setTimeout(() => {

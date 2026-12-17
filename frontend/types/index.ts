@@ -6,6 +6,7 @@ import type { AgentId } from "@/config/agents";
 
 export interface BackendPromptRequest {
   prompt: string;
+  session_id?: string;
 }
 
 export interface BackendAgentResponse {
@@ -17,6 +18,7 @@ export interface BackendAgentResponse {
 export interface BackendAnalyzeResponse {
   prompt: string;
   responses: BackendAgentResponse[];
+  consolidated_summary?: string;
 }
 
 export interface BackendChatResponse {
