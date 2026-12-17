@@ -30,12 +30,17 @@ import { Label } from "@/components/ui/label";
 interface AuthFormProps {
   mode: "login" | "signup";
   redirectTo?: string;
+  initialError?: string | null;
 }
 
-export function AuthForm({ mode, redirectTo = "/dashboard" }: AuthFormProps) {
+export function AuthForm({
+  mode,
+  redirectTo = "/dashboard",
+  initialError = null,
+}: AuthFormProps) {
   const router = useRouter();
   const { isConfigured } = getSupabaseConfig();
-  const [authError, setAuthError] = useState<string | null>(null);
+  const [authError, setAuthError] = useState<string | null>(initialError);
   const [authMessage, setAuthMessage] = useState<string | null>(null);
   const [isGoogleLoading, setIsGoogleLoading] = useState(false);
 

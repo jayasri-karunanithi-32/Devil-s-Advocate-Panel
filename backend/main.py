@@ -2,13 +2,14 @@
 import asyncio
 from typing import Callable
 
-from fastapi import FastAPI, HTTPException
+from fastapi import Depends, FastAPI, HTTPException
 from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel
 
 from Agents.insight import run_insight
 from Agents.quant import run_quant
 from Agents.verdict import run_verdict
+from auth import AuthenticatedUser, get_current_user
 
 app = FastAPI(title="Devil's Advocate Panel API")
 
@@ -58,7 +59,10 @@ def health():
 
 
 @app.post("/analyze")
-async def analyze(request: PromptRequest):
+async def analyze(
+    request: PromptRequest,
+    _current_user: AuthenticatedUser = Depends(get_current_user),
+):
     if not request.prompt or not request.prompt.strip():
         raise HTTPException(status_code=400, detail="Prompt must be a non-empty string.")
 
@@ -72,7 +76,11 @@ async def analyze(request: PromptRequest):
 
 
 @app.post("/chat/{agent_id}")
-async def chat(agent_id: str, request: PromptRequest):
+async def chat(
+    agent_id: str,
+    request: PromptRequest,
+    _current_user: AuthenticatedUser = Depends(get_current_user),
+):
     if agent_id not in AGENTS:
         raise HTTPException(status_code=404, detail="Invalid agent ID")
 
