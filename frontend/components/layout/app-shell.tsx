@@ -45,18 +45,30 @@ export function AppShell({ children }: { children: React.ReactNode }) {
       });
 
     const supabase = createClient();
+    let subscription: { unsubscribe: () => void } | null = null;
     if (supabase) {
       supabase.auth.getUser().then(({ data }) => {
-        if (active && data.user?.email) {
-          setUserEmail(data.user.email);
+        if (active) {
+          setUserEmail(data.user?.email ?? null);
         }
       });
+
+      const { data } = supabase.auth.onAuthStateChange((event, session) => {
+        if (!active) return;
+        setUserEmail(session?.user?.email ?? null);
+        if (event === "SIGNED_OUT") {
+          router.push("/login");
+          router.refresh();
+        }
+      });
+      subscription = data.subscription;
     }
 
     return () => {
       active = false;
+      subscription?.unsubscribe();
     };
-  }, []);
+  }, [router]);
 
   async function handleSignOut() {
     const supabase = createClient();
