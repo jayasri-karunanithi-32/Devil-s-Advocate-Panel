@@ -15,7 +15,7 @@ export class ApiError extends Error {
 }
 
 export function getApiBaseUrl(): string {
-  const configured = process.env.NEXT_PUBLIC_API_BASE_URL;
+  const configured = process.env.NEXT_PUBLIC_API_URL;
   if (configured && configured.trim().length > 0) {
     return configured.replace(/\/+$/, "");
   }
