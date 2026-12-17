@@ -5,6 +5,7 @@ import type {
   BackendHealthResponse,
   BackendPromptRequest,
   PanelMessage,
+  PitchSession,
   PitchSubmission,
 } from "@/types";
 import { apiRequest } from "./client";
@@ -76,8 +77,13 @@ export const panelApi = {
     return apiRequest<BackendHealthResponse>("/health", { method: "GET" });
   },
 
-  analyzePitch(prompt: string): Promise<BackendAnalyzeResponse> {
-    const body: BackendPromptRequest = { prompt };
+  analyzePitch(
+    prompt: string,
+    sessionId?: string
+  ): Promise<BackendAnalyzeResponse> {
+    const body: BackendPromptRequest = sessionId
+      ? { prompt, session_id: sessionId }
+      : { prompt };
     return apiRequest<BackendAnalyzeResponse>("/analyze", {
       method: "POST",
       body: JSON.stringify(body),
@@ -86,12 +92,60 @@ export const panelApi = {
 
   chatWithAgent(
     agentId: AgentId,
-    prompt: string
+    prompt: string,
+    sessionId?: string
   ): Promise<BackendChatResponse> {
-    const body: BackendPromptRequest = { prompt };
+    const body: BackendPromptRequest = sessionId
+      ? { prompt, session_id: sessionId }
+      : { prompt };
     return apiRequest<BackendChatResponse>(`/chat/${agentId}`, {
       method: "POST",
       body: JSON.stringify(body),
     });
+  },
+
+  async listSessions(): Promise<PitchSession[]> {
+    const data = await apiRequest<{ sessions: PitchSession[] }>("/sessions", {
+      method: "GET",
+    });
+    return data.sessions ?? [];
+  },
+
+  async getSession(sessionId: string): Promise<PitchSession> {
+    const data = await apiRequest<{ session: PitchSession }>(
+      `/sessions/${encodeURIComponent(sessionId)}`,
+      { method: "GET" }
+    );
+    return data.session;
+  },
+
+  async createSession(
+    pitch: PitchSubmission,
+    messages: PanelMessage[],
+    maxRounds = 4
+  ): Promise<PitchSession> {
+    const data = await apiRequest<{ session: PitchSession }>("/sessions", {
+      method: "POST",
+      body: JSON.stringify({ pitch, messages, maxRounds }),
+    });
+    return data.session;
+  },
+
+  async updateSession(
+    sessionId: string,
+    payload: {
+      messages?: PanelMessage[];
+      currentRound?: number;
+      status?: PitchSession["status"];
+    }
+  ): Promise<PitchSession> {
+    const data = await apiRequest<{ session: PitchSession }>(
+      `/sessions/${encodeURIComponent(sessionId)}`,
+      {
+        method: "PATCH",
+        body: JSON.stringify(payload),
+      }
+    );
+    return data.session;
   },
 };
