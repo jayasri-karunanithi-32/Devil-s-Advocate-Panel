@@ -27,10 +27,13 @@ app = FastAPI(title="Devil's Advocate Panel API")
 app.add_middleware(
     CORSMiddleware,
     allow_origins=[
-    "https://devil-s-advocate-panel-jayasri-karunanithi-32.vercel.app",
-    "https://devil-s-advocate-panel.vercel.app",
-    "http://localhost:3000",
-]
+        "https://devil-s-advocate-panel-jayasri-karunanithi-32.vercel.app",
+        "https://devil-s-advocate-panel.vercel.app",
+        "http://localhost:3000",
+    ],
+    allow_credentials=True,
+    allow_methods=["*"],
+    allow_headers=["*"],
 )
 
 
