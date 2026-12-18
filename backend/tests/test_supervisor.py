@@ -98,9 +98,37 @@ class TestSupervisorMemory(unittest.TestCase):
     def test_build_agent_prompt_includes_agent_prior_stance(self) -> None:
         session = _sample_session(msg_count=4)
         prompt = build_agent_prompt("New founder answer", session, "vc_agent")
-        self.assertIn("YOUR PRIOR STANCE IN THIS SESSION", prompt)
+        self.assertIn("YOUR ORIGINAL & PRIOR ANALYSIS IN THIS SESSION", prompt)
         self.assertIn("VC challenge 0", prompt)
         self.assertIn("New founder answer", prompt)
+
+    def test_direct_chat_history_isolated_per_agent(self) -> None:
+        session = _sample_session(msg_count=2)
+        session["messages"].extend(
+            [
+                {
+                    "id": "d_1",
+                    "round": 1,
+                    "authorType": "founder",
+                    "targetAgentId": "finance_agent",
+                    "channel": "direct",
+                    "content": "Secret finance burn question",
+                },
+                {
+                    "id": "d_2",
+                    "round": 1,
+                    "authorType": "agent",
+                    "agentId": "finance_agent",
+                    "targetAgentId": "finance_agent",
+                    "channel": "direct",
+                    "content": "Quant burn reply",
+                },
+            ]
+        )
+        vc_prompt = build_agent_prompt("VC follow-up", session, "vc_agent")
+        fin_prompt = build_agent_prompt("Quant follow-up", session, "finance_agent")
+        self.assertNotIn("Secret finance burn question", vc_prompt)
+        self.assertIn("Secret finance burn question", fin_prompt)
 
     def test_orchestrate_panel_consolidates_all_agents(self) -> None:
         import asyncio
@@ -146,6 +174,36 @@ class TestSupervisorMemory(unittest.TestCase):
             )
         self.assertEqual(res.status_code, 404)
         mock_get.assert_called_once_with("user-b", "pitch_other_user")
+
+    def test_delete_agent_chat_endpoint(self) -> None:
+        token = _make_token(sub="user-a")
+        client = TestClient(app)
+        updated_session = _sample_session(msg_count=2)
+        with (
+            patch.dict(
+                os.environ,
+                {"SUPABASE_URL": TEST_SUPABASE_URL, "SUPABASE_JWT_SECRET": TEST_JWT_SECRET},
+            ),
+            patch("main.delete_agent_chat_messages", return_value=updated_session) as mock_del,
+        ):
+            res = client.delete(
+                "/sessions/pitch_123/chat/vc_agent",
+                headers={"Authorization": f"Bearer {token}"},
+            )
+        self.assertEqual(res.status_code, 200)
+        self.assertEqual(res.json()["session"]["id"], "pitch_123")
+        mock_del.assert_called_once_with(
+            user_id="user-a",
+            session_id="pitch_123",
+            agent_id="vc_agent",
+        )
+
+    def test_currency_rate_endpoint_returns_null_when_unavailable(self) -> None:
+        client = TestClient(app)
+        with patch("main.get_usd_to_inr_rate", return_value=None):
+            res = client.get("/currency/rate")
+        self.assertEqual(res.status_code, 200)
+        self.assertEqual(res.json(), {"base": "USD", "target": "INR", "rate": None})
 
 
 if __name__ == "__main__":

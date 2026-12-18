@@ -32,6 +32,12 @@ export interface BackendHealthResponse {
   status: string;
 }
 
+export interface BackendCurrencyRateResponse {
+  base: string;
+  target: string;
+  rate: number | null;
+}
+
 // ==========================================
 // Frontend Domain & Session Models
 // ==========================================
@@ -60,6 +66,8 @@ export interface PanelMessage {
   agentName?: string;
   content: string;
   createdAt: string;
+  targetAgentId?: AgentId;
+  channel?: "panel" | "direct";
 }
 
 export interface PitchSession {

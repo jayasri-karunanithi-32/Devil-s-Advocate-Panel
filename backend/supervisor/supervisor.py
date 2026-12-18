@@ -11,6 +11,7 @@ from Agents.quant import run_quant
 from Agents.verdict import run_verdict
 from database.sessions import get_user_session
 from llm.provider import generate_response
+from services.currency import get_currency_instruction
 
 from .prompt import (
     SUPERVISOR_CONSOLIDATION_PROMPT,
@@ -95,31 +96,49 @@ def _format_pitch_brief(pitch: dict[str, Any]) -> str:
     return "\n".join(lines)
 
 
+def _filter_agent_messages(
+    messages: list[dict[str, Any]],
+    agent_id: str,
+) -> list[dict[str, Any]]:
+    """Keep shared panel messages and direct-chat messages belonging to agent_id."""
+    filtered: list[dict[str, Any]] = []
+    for msg in messages:
+        if msg.get("channel") == "direct":
+            if msg.get("targetAgentId") == agent_id or msg.get("agentId") == agent_id:
+                filtered.append(msg)
+        else:
+            filtered.append(msg)
+    return filtered
+
+
 def build_agent_prompt(
     base_prompt: str,
     session: Optional[dict[str, Any]],
     agent_id: str,
 ) -> str:
     """Build an agent-specific prompt enriched with persistent session memory."""
+    currency_note = get_currency_instruction()
     if not session:
-        return base_prompt
+        return f"{currency_note}\n\n{base_prompt}"
 
-    messages: list[dict[str, Any]] = list(session.get("messages") or [])
+    all_messages: list[dict[str, Any]] = list(session.get("messages") or [])
+    messages = _filter_agent_messages(all_messages, agent_id)
     summary, recent = summarize_older_messages(messages)
-    own_prior = [
+    own_msgs = [
         _format_message_line(m)
         for m in messages
         if m.get("authorType") == "agent" and m.get("agentId") == agent_id
-    ][-2:]
+    ]
+    own_prior = own_msgs[:1] + own_msgs[-1:] if len(own_msgs) > 1 else own_msgs
 
-    sections: list[str] = []
+    sections: list[str] = [currency_note]
     pitch_brief = _format_pitch_brief(session.get("pitch") or {})
     if pitch_brief:
         sections.append(f"--- PITCH CONTEXT ---\n{pitch_brief}")
     if summary:
         sections.append(f"--- EARLIER ROUNDS SUMMARY ---\n{summary}")
     if own_prior:
-        sections.append("--- YOUR PRIOR STANCE IN THIS SESSION ---\n" + "\n\n".join(own_prior))
+        sections.append("--- YOUR ORIGINAL & PRIOR ANALYSIS IN THIS SESSION ---\n" + "\n\n".join(own_prior))
     if recent:
         recent_block = "\n\n".join(_format_message_line(m) for m in recent)
         sections.append(f"--- RECENT SESSION HISTORY ---\n{recent_block}")

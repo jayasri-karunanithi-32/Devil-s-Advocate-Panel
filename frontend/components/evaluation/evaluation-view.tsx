@@ -24,6 +24,7 @@ import { AGENTS, AGENT_LIST } from "@/config/agents";
 import { AgentIdentityBadge } from "@/components/agents/agent-badge";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
+import { MarkdownRenderer } from "@/components/ui/markdown-renderer";
 import {
   Card,
   CardContent,
@@ -275,9 +276,7 @@ export function EvaluationView({ sessionId }: { sessionId: string }) {
                   <p className="text-xs text-muted">{config.role}</p>
                 </CardHeader>
                 <CardContent className="space-y-4 pt-5">
-                  <p className="text-sm text-primary leading-relaxed">
-                    {assessment.verdictSummary}
-                  </p>
+                  <MarkdownRenderer content={assessment.verdictSummary} />
                   <ul className="space-y-2 border-t border-border/70 pt-3">
                     {assessment.keyFindings.map((finding) => (
                       <li
