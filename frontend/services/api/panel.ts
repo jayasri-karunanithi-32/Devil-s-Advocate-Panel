@@ -2,6 +2,7 @@ import type { AgentId } from "@/config/agents";
 import type {
   BackendAnalyzeResponse,
   BackendChatResponse,
+  BackendCurrencyRateResponse,
   BackendHealthResponse,
   BackendPromptRequest,
   PanelMessage,
@@ -72,6 +73,38 @@ export function formatFollowUpPrompt(
   ].join("\n\n");
 }
 
+/**
+ * Formats a direct 1-on-1 follow-up prompt for a single persona using that
+ * persona's original analysis and direct chat history as context.
+ */
+export function formatDirectChatPrompt(
+  pitch: PitchSubmission,
+  personaHistory: PanelMessage[],
+  founderMessage: string
+): string {
+  const transcript = personaHistory
+    .slice(-8)
+    .map((msg) => {
+      const speaker =
+        msg.authorType === "founder"
+          ? "FOUNDER"
+          : msg.agentName ?? msg.agentId ?? "INVESTOR";
+      return `[${speaker}]: ${msg.content}`;
+    })
+    .join("\n\n");
+
+  return [
+    `STARTUP: ${pitch.startupName} (${pitch.industry})`,
+    `REVENUE MODEL: ${pitch.revenueModel} | FUNDING: ${pitch.fundingRequirement}`,
+    `--- PERSONA CONVERSATION CONTEXT ---`,
+    transcript,
+    `--- FOUNDER FOLLOW-UP QUESTION ---`,
+    founderMessage,
+    `--- INSTRUCTION ---`,
+    `Respond directly and concisely to the founder's follow-up, staying consistent with your original analysis and persona.`,
+  ].join("\n\n");
+}
+
 export const panelApi = {
   checkHealth(): Promise<BackendHealthResponse> {
     return apiRequest<BackendHealthResponse>("/health", { method: "GET" });
@@ -128,6 +161,27 @@ export const panelApi = {
       method: "POST",
       body: JSON.stringify({ pitch, messages, maxRounds }),
     });
+    return data.session;
+  },
+
+  async getCurrencyRate(): Promise<BackendCurrencyRateResponse> {
+    try {
+      return await apiRequest<BackendCurrencyRateResponse>("/currency/rate", {
+        method: "GET",
+      });
+    } catch {
+      return { base: "USD", target: "INR", rate: null };
+    }
+  },
+
+  async deleteAgentChat(
+    sessionId: string,
+    agentId: AgentId
+  ): Promise<PitchSession> {
+    const data = await apiRequest<{ session: PitchSession }>(
+      `/sessions/${encodeURIComponent(sessionId)}/chat/${encodeURIComponent(agentId)}`,
+      { method: "DELETE" }
+    );
     return data.session;
   },
 

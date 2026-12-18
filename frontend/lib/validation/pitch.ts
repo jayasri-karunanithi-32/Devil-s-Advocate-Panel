@@ -29,8 +29,9 @@ export const pitchSubmissionSchema = z.object({
   businessModel: z
     .string()
     .trim()
-    .min(10, "Outline your business model in at least 10 characters.")
-    .max(800, "Keep the business model under 800 characters."),
+    .max(800, "Keep the business model under 800 characters.")
+    .optional()
+    .or(z.literal("")),
   revenueModel: z
     .string()
     .trim()

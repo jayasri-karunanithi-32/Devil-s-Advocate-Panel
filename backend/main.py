@@ -12,10 +12,12 @@ from Agents.verdict import run_verdict
 from auth import AuthenticatedUser, get_current_user
 from database.sessions import (
     create_user_session,
+    delete_agent_chat_messages,
     get_user_session,
     list_user_sessions,
     update_user_session,
 )
+from services.currency import get_usd_to_inr_rate
 from supervisor import (
     SessionAccessError,
     orchestrate_agent_chat,
@@ -84,6 +86,12 @@ def home():
 @app.get("/health")
 def health():
     return {"status": "healthy"}
+
+
+@app.get("/currency/rate")
+def currency_rate():
+    """Return live USD-to-INR rate if available, or null without inventing one."""
+    return {"base": "USD", "target": "INR", "rate": get_usd_to_inr_rate()}
 
 
 @app.post("/analyze")
@@ -196,6 +204,27 @@ def patch_session(
             user_id=current_user.id,
             session_id=session_id,
             updates=request.model_dump(exclude_none=True),
+        )
+    except RuntimeError as exc:
+        raise HTTPException(status_code=502, detail=str(exc)) from exc
+    if not session:
+        raise HTTPException(status_code=404, detail="Session not found")
+    return {"session": session}
+
+
+@app.delete("/sessions/{session_id}/chat/{agent_id}")
+def delete_agent_chat(
+    session_id: str,
+    agent_id: str,
+    current_user: AuthenticatedUser = Depends(get_current_user),
+):
+    if agent_id not in AGENTS:
+        raise HTTPException(status_code=404, detail="Invalid agent ID")
+    try:
+        session = delete_agent_chat_messages(
+            user_id=current_user.id,
+            session_id=session_id,
+            agent_id=agent_id,
         )
     except RuntimeError as exc:
         raise HTTPException(status_code=502, detail=str(exc)) from exc

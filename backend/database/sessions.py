@@ -128,3 +128,25 @@ def update_user_session(
 
     rows = response.data or []
     return _to_camel_session(rows[0]) if rows else None
+
+
+def delete_agent_chat_messages(
+    user_id: str,
+    session_id: str,
+    agent_id: str,
+) -> Optional[dict[str, Any]]:
+    """Delete independent direct-chat messages for a single persona and persist."""
+    existing = get_user_session(user_id, session_id)
+    if not existing:
+        return None
+
+    messages = existing.get("messages") or []
+    remaining = [
+        msg
+        for msg in messages
+        if not (
+            msg.get("channel") == "direct"
+            and (msg.get("targetAgentId") == agent_id or msg.get("agentId") == agent_id)
+        )
+    ]
+    return update_user_session(user_id, session_id, {"messages": remaining})

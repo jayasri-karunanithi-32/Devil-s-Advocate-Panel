@@ -59,7 +59,12 @@ export function PitchSubmissionForm() {
     setSubmitError(null);
 
     try {
-      const prompt = formatPitchPrompt(values);
+      const normalizedValues = {
+        ...values,
+        businessModel: values.businessModel?.trim() || values.revenueModel,
+        additionalDescription: values.additionalDescription?.trim() || "",
+      };
+      const prompt = formatPitchPrompt(normalizedValues);
       const analysis = await panelApi.analyzePitch(prompt);
 
       const now = new Date().toISOString();
@@ -72,10 +77,14 @@ export function PitchSubmissionForm() {
           agentName: res.agent_name,
           content: res.answer,
           createdAt: now,
+          channel: "panel",
         })
       );
 
-      const session = await panelApi.createSession(values, roundOneMessages);
+      const session = await panelApi.createSession(
+        normalizedValues,
+        roundOneMessages
+      );
       setCreatedSessionId(session.id);
 
       setTimeout(() => {
@@ -200,7 +209,7 @@ export function PitchSubmissionForm() {
             <Label htmlFor="targetAudience">Target Audience / ICP *</Label>
             <Input
               id="targetAudience"
-              placeholder="e.g., Mid-market logistics CFOs with 50–500 fleet vehicles in North America"
+              placeholder="e.g., Mid-market logistics CFOs with 50–500 fleet vehicles in India"
               {...register("targetAudience")}
             />
             {errors.targetAudience && (
@@ -209,43 +218,14 @@ export function PitchSubmissionForm() {
               </p>
             )}
           </div>
-        </CardContent>
-      </Card>
 
-      {/* Section 3: Economics & Capital */}
-      <Card className="border-border bg-card">
-        <CardHeader className="border-b border-border pb-4">
-          <CardTitle className="text-base">
-            3. Business Model & Capital Ask
-          </CardTitle>
-          <CardDescription>
-            Provide clear monetization mechanics and funding milestones for
-            QUANT and VERDICT.
-          </CardDescription>
-        </CardHeader>
-        <CardContent className="space-y-5 pt-6">
           <div className="grid gap-5 sm:grid-cols-2">
             <div className="space-y-2">
-              <Label htmlFor="businessModel">Business Model *</Label>
-              <Textarea
-                id="businessModel"
-                rows={3}
-                placeholder="e.g., Direct enterprise SaaS with channel partner onboarding..."
-                {...register("businessModel")}
-              />
-              {errors.businessModel && (
-                <p className="text-xs text-error">
-                  {errors.businessModel.message}
-                </p>
-              )}
-            </div>
-
-            <div className="space-y-2">
-              <Label htmlFor="revenueModel">Revenue Model *</Label>
+              <Label htmlFor="revenueModel">Revenue &amp; Pricing Model *</Label>
               <Textarea
                 id="revenueModel"
-                rows={3}
-                placeholder="e.g., $2,500/mo platform fee + 1.5% transaction take rate..."
+                rows={2}
+                placeholder="e.g., ₹2,00,000/mo SaaS fee + 1.5% transaction take rate..."
                 {...register("revenueModel")}
               />
               {errors.revenueModel && (
@@ -254,37 +234,20 @@ export function PitchSubmissionForm() {
                 </p>
               )}
             </div>
-          </div>
 
-          <div className="space-y-2">
-            <Label htmlFor="fundingRequirement">Funding Requirement *</Label>
-            <Input
-              id="fundingRequirement"
-              placeholder="e.g., $2.0M Seed for 18 months runway to reach $1.2M ARR"
-              {...register("fundingRequirement")}
-            />
-            {errors.fundingRequirement && (
-              <p className="text-xs text-error">
-                {errors.fundingRequirement.message}
-              </p>
-            )}
-          </div>
-
-          <div className="space-y-2">
-            <Label htmlFor="additionalDescription">
-              Additional Pitch Description (Traction, Team, Moat)
-            </Label>
-            <Textarea
-              id="additionalDescription"
-              rows={3}
-              placeholder="Optional: Share early pilot metrics, LOIs, founder domain expertise, or known risks..."
-              {...register("additionalDescription")}
-            />
-            {errors.additionalDescription && (
-              <p className="text-xs text-error">
-                {errors.additionalDescription.message}
-              </p>
-            )}
+            <div className="space-y-2">
+              <Label htmlFor="fundingRequirement">Funding Ask (INR ₹) *</Label>
+              <Input
+                id="fundingRequirement"
+                placeholder="e.g., ₹1.5 Cr Seed for 18 months runway"
+                {...register("fundingRequirement")}
+              />
+              {errors.fundingRequirement && (
+                <p className="text-xs text-error">
+                  {errors.fundingRequirement.message}
+                </p>
+              )}
+            </div>
           </div>
         </CardContent>
       </Card>
