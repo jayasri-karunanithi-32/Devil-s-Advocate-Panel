@@ -6,10 +6,11 @@ import type {
   BackendHealthResponse,
   BackendPromptRequest,
   PanelMessage,
+  PitchEvaluation,
   PitchSession,
   PitchSubmission,
 } from "@/types";
-import { apiRequest } from "./client";
+import { apiRequest, apiRequestBlob } from "./client";
 
 /**
  * Formats a structured startup pitch submission into a comprehensive
@@ -201,5 +202,22 @@ export const panelApi = {
       }
     );
     return data.session;
+  },
+
+  async downloadEvaluationReportPdf(
+    sessionId: string,
+    evaluation: PitchEvaluation
+  ): Promise<{ blob: Blob; filename: string }> {
+    const fallbackSlug =
+      evaluation.startupName.replace(/[^A-Za-z0-9_-]+/g, "_").replace(/^_+|_+$/g, "") ||
+      "startup";
+    return apiRequestBlob(
+      `/sessions/${encodeURIComponent(sessionId)}/report/pdf`,
+      {
+        method: "POST",
+        body: JSON.stringify(evaluation),
+      },
+      `${fallbackSlug}_final_evaluation.pdf`
+    );
   },
 };

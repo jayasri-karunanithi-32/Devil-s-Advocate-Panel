@@ -1,13 +1,16 @@
 "use client";
 
+import { useState } from "react";
 import Link from "next/link";
 import {
   AlertTriangle,
   ArrowLeft,
   ArrowUpRight,
   CheckCircle2,
+  Download,
   Info,
   Lightbulb,
+  Loader2,
   ShieldAlert,
   XCircle,
 } from "lucide-react";
@@ -36,6 +39,7 @@ import { Progress } from "@/components/ui/progress";
 import { Skeleton } from "@/components/ui/skeleton";
 import { useSession } from "@/hooks/use-sessions";
 import { formatDate } from "@/lib/utils";
+import { panelApi } from "@/services/api/panel";
 import type { PitchEvaluation, PitchSession } from "@/types";
 
 function buildEvaluationFromSession(session: PitchSession): PitchEvaluation {
@@ -76,6 +80,36 @@ function buildEvaluationFromSession(session: PitchSession): PitchEvaluation {
 export function EvaluationView({ sessionId }: { sessionId: string }) {
   const { session, isLoaded } = useSession(sessionId);
   const evaluation = session ? buildEvaluationFromSession(session) : null;
+  const [isDownloading, setIsDownloading] = useState(false);
+  const [downloadError, setDownloadError] = useState<string | null>(null);
+
+  async function handleDownloadReport() {
+    if (!evaluation || isDownloading) return;
+    setDownloadError(null);
+    setIsDownloading(true);
+    try {
+      const { blob, filename } = await panelApi.downloadEvaluationReportPdf(
+        evaluation.sessionId,
+        evaluation
+      );
+      const url = URL.createObjectURL(blob);
+      const anchor = document.createElement("a");
+      anchor.href = url;
+      anchor.download = filename;
+      document.body.appendChild(anchor);
+      anchor.click();
+      anchor.remove();
+      URL.revokeObjectURL(url);
+    } catch (err) {
+      setDownloadError(
+        err instanceof Error
+          ? err.message
+          : "Failed to generate and download the PDF report."
+      );
+    } finally {
+      setIsDownloading(false);
+    }
+  }
 
   if (!isLoaded) {
     return (
@@ -131,6 +165,24 @@ export function EvaluationView({ sessionId }: { sessionId: string }) {
               {evaluation.startupName} — Final Evaluation
             </h1>
             <Badge variant={readinessVariant}>{evaluation.readiness}</Badge>
+            <Button
+              variant="outline"
+              size="sm"
+              onClick={handleDownloadReport}
+              disabled={isDownloading}
+            >
+              {isDownloading ? (
+                <>
+                  <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                  Generating PDF...
+                </>
+              ) : (
+                <>
+                  <Download className="h-3.5 w-3.5" />
+                  Download Report
+                </>
+              )}
+            </Button>
           </div>
           <p className="text-xs text-muted">
             {evaluation.industry} · Generated {formatDate(evaluation.generatedAt)}
@@ -149,6 +201,25 @@ export function EvaluationView({ sessionId }: { sessionId: string }) {
           </Link>
         </div>
       </div>
+
+      {downloadError && (
+        <div
+          role="alert"
+          className="flex items-center justify-between gap-3 rounded-xl border border-error/35 bg-error/10 p-4 text-xs text-error"
+        >
+          <div className="flex items-center gap-2.5">
+            <AlertTriangle className="h-4 w-4 shrink-0" />
+            <span>{downloadError}</span>
+          </div>
+          <button
+            type="button"
+            onClick={() => setDownloadError(null)}
+            className="text-xs font-medium underline hover:no-underline cursor-pointer"
+          >
+            Dismiss
+          </button>
+        </div>
+      )}
 
       {/* Transparency Notice for Client-Derived / Mocked Scores */}
       {evaluation.isMocked && (

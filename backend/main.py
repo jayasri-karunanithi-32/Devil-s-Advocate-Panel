@@ -2,9 +2,9 @@
 import asyncio
 from typing import Any, Callable, Optional
 
-from fastapi import Depends, FastAPI, HTTPException
+from fastapi import Depends, FastAPI, HTTPException, Response
 from fastapi.middleware.cors import CORSMiddleware
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 
 from Agents.insight import run_insight
 from Agents.quant import run_quant
@@ -18,6 +18,7 @@ from database.sessions import (
     update_user_session,
 )
 from services.currency import get_usd_to_inr_rate
+from services.pdf_report import build_report_filename, generate_evaluation_pdf
 from supervisor import (
     SessionAccessError,
     orchestrate_agent_chat,
@@ -54,6 +55,35 @@ class UpdateSessionRequest(BaseModel):
     messages: Optional[list[dict[str, Any]]] = None
     currentRound: Optional[int] = None
     status: Optional[str] = None
+
+
+class ReportDimension(BaseModel):
+    label: str
+    score: int | float
+
+
+class ReportAgentAssessment(BaseModel):
+    agentId: str
+    score: int | float
+    verdictSummary: str
+    keyFindings: list[str] = Field(default_factory=list)
+
+
+class ReportPdfRequest(BaseModel):
+    id: Optional[str] = None
+    sessionId: Optional[str] = None
+    startupName: str
+    industry: str
+    overallScore: int | float
+    readiness: str
+    generatedAt: str = ""
+    isMocked: bool = False
+    dimensions: list[ReportDimension] = Field(default_factory=list)
+    agentAssessments: dict[str, ReportAgentAssessment] = Field(default_factory=dict)
+    strengths: list[str] = Field(default_factory=list)
+    weaknesses: list[str] = Field(default_factory=list)
+    majorRisks: list[str] = Field(default_factory=list)
+    recommendations: list[str] = Field(default_factory=list)
 
 
 AGENTS: dict[str, tuple[str, Callable[[str], str]]] = {
@@ -231,3 +261,29 @@ def delete_agent_chat(
     if not session:
         raise HTTPException(status_code=404, detail="Session not found")
     return {"session": session}
+
+
+@app.post("/sessions/{session_id}/report/pdf")
+def download_session_report_pdf(
+    session_id: str,
+    request: ReportPdfRequest,
+    current_user: AuthenticatedUser = Depends(get_current_user),
+):
+    """Generate and return a formatted PDF for a user-owned Final Evaluation report."""
+    try:
+        session = get_user_session(current_user.id, session_id)
+    except RuntimeError as exc:
+        raise HTTPException(status_code=502, detail=str(exc)) from exc
+    if not session:
+        raise HTTPException(status_code=404, detail="Session not found")
+
+    pdf_bytes = generate_evaluation_pdf(request.model_dump())
+    filename = build_report_filename(request.startupName)
+    return Response(
+        content=pdf_bytes,
+        media_type="application/pdf",
+        headers={
+            "Content-Disposition": f'attachment; filename="{filename}"',
+            "Access-Control-Expose-Headers": "Content-Disposition",
+        },
+    )
