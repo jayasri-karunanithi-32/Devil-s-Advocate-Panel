@@ -40,10 +40,10 @@ async function getAuthHeaders(): Promise<Record<string, string>> {
   return {};
 }
 
-export async function apiRequest<TResponse>(
+async function fetchWithAuth(
   path: string,
   options: RequestInit = {}
-): Promise<TResponse> {
+): Promise<Response> {
   const baseUrl = getApiBaseUrl();
   const url = `${baseUrl}${path.startsWith("/") ? path : `/${path}`}`;
   const authHeaders = await getAuthHeaders();
@@ -77,5 +77,28 @@ export async function apiRequest<TResponse>(
     throw new ApiError(detail, response.status, detail);
   }
 
+  return response;
+}
+
+export async function apiRequest<TResponse>(
+  path: string,
+  options: RequestInit = {}
+): Promise<TResponse> {
+  const response = await fetchWithAuth(path, options);
   return (await response.json()) as TResponse;
+}
+
+export async function apiRequestBlob(
+  path: string,
+  options: RequestInit = {},
+  fallbackFilename = "report.pdf"
+): Promise<{ blob: Blob; filename: string }> {
+  const response = await fetchWithAuth(path, options);
+  const blob = await response.blob();
+  const disposition = response.headers.get("content-disposition") ?? "";
+  const match = disposition.match(/filename="?([^";]+)"?/i);
+  return {
+    blob,
+    filename: match?.[1] ?? fallbackFilename,
+  };
 }

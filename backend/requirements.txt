@@ -5,3 +5,4 @@ google-genai
 groq
 supabase
 PyJWT[crypto]
+reportlab
