@@ -1,6 +1,7 @@
 import { Suspense } from "react";
 import type { Metadata } from "next";
 import { AuthForm } from "@/components/auth/auth-form";
+import { getSafeRedirectPath } from "@/lib/supabase/auth-helpers";
 
 export const metadata: Metadata = {
   title: "Sign In",
@@ -25,7 +26,7 @@ async function LoginContent({
   return (
     <AuthForm
       mode="login"
-      redirectTo={params.redirectTo ?? "/dashboard"}
+      redirectTo={getSafeRedirectPath(params.redirectTo)}
       initialError={initialError}
     />
   );

@@ -2,10 +2,14 @@
 
 import { useState } from "react";
 import Link from "next/link";
-import { useRouter } from "next/navigation";
 import { useForm } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
 import { AlertCircle, ArrowRight, Loader2, ShieldCheck } from "lucide-react";
+import {
+  ensureSessionEstablished,
+  getSafeRedirectPath,
+  signInWithPasswordAndVerify,
+} from "@/lib/supabase/auth-helpers";
 import { createClient } from "@/lib/supabase/client";
 import { getSupabaseConfig } from "@/lib/supabase/config";
 import {
@@ -38,12 +42,14 @@ export function AuthForm({
   redirectTo = "/dashboard",
   initialError = null,
 }: AuthFormProps) {
-  const router = useRouter();
   const { isConfigured } = getSupabaseConfig();
   const [authError, setAuthError] = useState<string | null>(initialError);
   const [authMessage, setAuthMessage] = useState<string | null>(null);
   const [isGoogleLoading, setIsGoogleLoading] = useState(false);
+  const [isAuthPending, setIsAuthPending] = useState(false);
+  const [isRedirecting, setIsRedirecting] = useState(false);
 
+  const safeRedirectTo = getSafeRedirectPath(redirectTo);
   const isLogin = mode === "login";
 
   const loginForm = useForm<LoginFormValues>({
@@ -61,96 +67,150 @@ export function AuthForm({
     },
   });
 
-  const isSubmitting = isLogin
-    ? loginForm.formState.isSubmitting
-    : signupForm.formState.isSubmitting;
+  const isSubmitting =
+    isAuthPending ||
+    isRedirecting ||
+    (isLogin
+      ? loginForm.formState.isSubmitting
+      : signupForm.formState.isSubmitting);
+
+  function navigateAfterAuth() {
+    setIsRedirecting(true);
+    // Full-document navigation ensures middleware and Server Components
+    // read the newly persisted session cookies without Router Cache races.
+    window.location.assign(safeRedirectTo);
+  }
 
   async function handleLoginSubmit(values: LoginFormValues) {
+    if (isAuthPending || isRedirecting) return;
+    setIsAuthPending(true);
     setAuthError(null);
     setAuthMessage(null);
 
-    const supabase = createClient();
-    if (!supabase) {
+    try {
+      const supabase = createClient();
+      if (!supabase) {
+        setAuthError(
+          "Supabase authentication is not configured. Add NEXT_PUBLIC_SUPABASE_URL and NEXT_PUBLIC_SUPABASE_ANON_KEY to .env.local."
+        );
+        return;
+      }
+
+      const result = await signInWithPasswordAndVerify(supabase, {
+        email: values.email,
+        password: values.password,
+      });
+
+      if (!result.ok) {
+        setAuthError(result.error ?? "Unable to sign in. Please try again.");
+        return;
+      }
+
+      navigateAfterAuth();
+    } catch (err) {
       setAuthError(
-        "Supabase authentication is not configured. Add NEXT_PUBLIC_SUPABASE_URL and NEXT_PUBLIC_SUPABASE_ANON_KEY to .env.local."
+        err instanceof Error
+          ? err.message
+          : "Unexpected error during sign-in. Please try again."
       );
-      return;
+    } finally {
+      setIsAuthPending(false);
     }
-
-    const { error } = await supabase.auth.signInWithPassword({
-      email: values.email,
-      password: values.password,
-    });
-
-    if (error) {
-      setAuthError(error.message);
-      return;
-    }
-
-    router.push(redirectTo);
-    router.refresh();
   }
 
   async function handleSignupSubmit(values: SignupFormValues) {
+    if (isAuthPending || isRedirecting) return;
+    setIsAuthPending(true);
     setAuthError(null);
     setAuthMessage(null);
 
-    const supabase = createClient();
-    if (!supabase) {
-      setAuthError(
-        "Supabase authentication is not configured. Add NEXT_PUBLIC_SUPABASE_URL and NEXT_PUBLIC_SUPABASE_ANON_KEY to .env.local."
+    try {
+      const supabase = createClient();
+      if (!supabase) {
+        setAuthError(
+          "Supabase authentication is not configured. Add NEXT_PUBLIC_SUPABASE_URL and NEXT_PUBLIC_SUPABASE_ANON_KEY to .env.local."
+        );
+        return;
+      }
+
+      const { data, error } = await supabase.auth.signUp({
+        email: values.email,
+        password: values.password,
+        options: {
+          data: { full_name: values.fullName },
+          emailRedirectTo: `${window.location.origin}/auth/callback?next=${encodeURIComponent(safeRedirectTo)}`,
+        },
+      });
+
+      if (error) {
+        setAuthError(error.message);
+        return;
+      }
+
+      if (data.session) {
+        const session = await ensureSessionEstablished(supabase, data.session);
+        if (session?.access_token) {
+          navigateAfterAuth();
+          return;
+        }
+      }
+
+      setAuthMessage(
+        "Account created. Check your inbox to verify your email before signing in."
       );
-      return;
+    } catch (err) {
+      setAuthError(
+        err instanceof Error
+          ? err.message
+          : "Unexpected error during sign-up. Please try again."
+      );
+    } finally {
+      setIsAuthPending(false);
     }
-
-    const { data, error } = await supabase.auth.signUp({
-      email: values.email,
-      password: values.password,
-      options: {
-        data: { full_name: values.fullName },
-        emailRedirectTo: `${window.location.origin}/auth/callback?next=${encodeURIComponent(redirectTo)}`,
-      },
-    });
-
-    if (error) {
-      setAuthError(error.message);
-      return;
-    }
-
-    if (data.session) {
-      router.push(redirectTo);
-      router.refresh();
-      return;
-    }
-
-    setAuthMessage(
-      "Account created. Check your inbox to verify your email before signing in."
-    );
   }
 
   async function handleGoogleOAuth() {
+    if (isAuthPending || isRedirecting || isGoogleLoading) return;
+    setIsAuthPending(true);
     setAuthError(null);
     setAuthMessage(null);
 
-    const supabase = createClient();
-    if (!supabase) {
+    try {
+      const supabase = createClient();
+      if (!supabase) {
+        setAuthError(
+          "Supabase authentication is not configured. Configure environment variables to enable Google OAuth."
+        );
+        return;
+      }
+
+      setIsGoogleLoading(true);
+      const { data, error } = await supabase.auth.signInWithOAuth({
+        provider: "google",
+        options: {
+          redirectTo: `${window.location.origin}/auth/callback?next=${encodeURIComponent(safeRedirectTo)}`,
+        },
+      });
+
+      if (error) {
+        setAuthError(error.message);
+        setIsGoogleLoading(false);
+        return;
+      }
+
+      if (!data?.url) {
+        setAuthError("Unable to start Google sign-in. Please try again.");
+        setIsGoogleLoading(false);
+      }
+    } catch (err) {
       setAuthError(
-        "Supabase authentication is not configured. Configure environment variables to enable Google OAuth."
+        err instanceof Error
+          ? err.message
+          : "Unexpected error starting Google sign-in. Please try again."
       );
-      return;
-    }
-
-    setIsGoogleLoading(true);
-    const { error } = await supabase.auth.signInWithOAuth({
-      provider: "google",
-      options: {
-        redirectTo: `${window.location.origin}/auth/callback?next=${encodeURIComponent(redirectTo)}`,
-      },
-    });
-
-    if (error) {
-      setAuthError(error.message);
       setIsGoogleLoading(false);
+    } finally {
+      setIsAuthPending(false);
     }
   }
 
