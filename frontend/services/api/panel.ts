@@ -1,5 +1,6 @@
 import type { AgentId } from "@/config/agents";
 import type {
+  BackendAgentResponse,
   BackendAnalyzeResponse,
   BackendChatResponse,
   BackendCurrencyRateResponse,
@@ -10,7 +11,7 @@ import type {
   PitchSession,
   PitchSubmission,
 } from "@/types";
-import { apiRequest, apiRequestBlob } from "./client";
+import { ApiError, apiRequest, apiRequestBlob, fetchWithAuth } from "./client";
 
 /**
  * Formats a structured startup pitch submission into a comprehensive
@@ -106,6 +107,22 @@ export function formatDirectChatPrompt(
   ].join("\n\n");
 }
 
+export interface AnalyzeStreamHandlers {
+  onChunk?: (agentId: AgentId, delta: string) => void;
+  onAgentDone?: (agentId: AgentId, agentName: string, answer: string) => void;
+  onAgentError?: (agentId: AgentId, error: string, partial: string) => void;
+  onDone?: (
+    responses: BackendAgentResponse[],
+    consolidatedSummary: string
+  ) => void;
+}
+
+type StreamEventPayload =
+  | { type: "chunk"; agent_id: AgentId; agent_name: string; delta: string }
+  | { type: "agent_done"; agent_id: AgentId; agent_name: string; answer: string }
+  | { type: "agent_error"; agent_id: AgentId; agent_name: string; error: string; partial?: string }
+  | { type: "done"; responses: BackendAgentResponse[]; consolidated_summary?: string };
+
 export const panelApi = {
   checkHealth(): Promise<BackendHealthResponse> {
     return apiRequest<BackendHealthResponse>("/health", { method: "GET" });
@@ -122,6 +139,98 @@ export const panelApi = {
       method: "POST",
       body: JSON.stringify(body),
     });
+  },
+
+  async analyzePitchStream(
+    prompt: string,
+    sessionId: string | undefined,
+    handlers: AnalyzeStreamHandlers,
+    signal?: AbortSignal
+  ): Promise<void> {
+    const body: BackendPromptRequest = sessionId
+      ? { prompt, session_id: sessionId }
+      : { prompt };
+
+    const response = await fetchWithAuth("/analyze/stream", {
+      method: "POST",
+      body: JSON.stringify(body),
+      signal,
+    });
+
+    if (!response.body) {
+      throw new ApiError("Streaming response body is unavailable.", 502);
+    }
+
+    const reader = response.body.getReader();
+    const decoder = new TextDecoder();
+    let buffer = "";
+    let receivedDone = false;
+
+    const processFrame = (frame: string) => {
+      const dataLines = frame
+        .split("\n")
+        .filter((line) => line.startsWith("data:"))
+        .map((line) => line.slice(5).trimStart());
+      if (dataLines.length === 0) return;
+
+      const rawJson = dataLines.join("\n");
+      let event: StreamEventPayload;
+      try {
+        event = JSON.parse(rawJson) as StreamEventPayload;
+      } catch {
+        return;
+      }
+
+      if (event.type === "chunk") {
+        handlers.onChunk?.(event.agent_id, event.delta);
+      } else if (event.type === "agent_done") {
+        handlers.onAgentDone?.(event.agent_id, event.agent_name, event.answer);
+      } else if (event.type === "agent_error") {
+        handlers.onAgentError?.(
+          event.agent_id,
+          event.error,
+          event.partial ?? ""
+        );
+      } else if (event.type === "done") {
+        receivedDone = true;
+        handlers.onDone?.(
+          event.responses ?? [],
+          event.consolidated_summary ?? ""
+        );
+      }
+    };
+
+    try {
+      while (true) {
+        const { value, done } = await reader.read();
+        if (done) break;
+
+        buffer += decoder.decode(value, { stream: true }).replace(/\r\n/g, "\n");
+        let boundary = buffer.indexOf("\n\n");
+        while (boundary !== -1) {
+          const frame = buffer.slice(0, boundary);
+          buffer = buffer.slice(boundary + 2);
+          if (frame.trim()) {
+            processFrame(frame);
+          }
+          boundary = buffer.indexOf("\n\n");
+        }
+      }
+
+      const trailing = (buffer + decoder.decode()).trim();
+      if (trailing) {
+        processFrame(trailing);
+      }
+    } finally {
+      reader.releaseLock();
+    }
+
+    if (!receivedDone && !signal?.aborted) {
+      throw new ApiError(
+        "Panel stream ended unexpectedly before completion.",
+        502
+      );
+    }
   },
 
   chatWithAgent(

@@ -4,11 +4,12 @@ from __future__ import annotations
 
 import asyncio
 import logging
-from typing import Any, Awaitable, Callable, Optional
+import threading
+from typing import Any, AsyncIterator, Awaitable, Callable, Iterator, Optional
 
-from Agents.insight import run_insight
-from Agents.quant import run_quant
-from Agents.verdict import run_verdict
+from Agents.insight import run_insight, stream_insight
+from Agents.quant import run_quant, stream_quant
+from Agents.verdict import run_verdict, stream_verdict
 from database.sessions import get_user_session
 from llm.provider import generate_response
 from services.currency import get_currency_instruction
@@ -30,7 +31,14 @@ AGENT_SPECS: dict[str, tuple[str, Callable[[str], str]]] = {
     "market_agent": ("Market Realist", run_insight),
 }
 
+AGENT_STREAM_SPECS: dict[str, tuple[str, Callable[[str], Iterator[str]]]] = {
+    "vc_agent": ("Skeptical VC", stream_verdict),
+    "finance_agent": ("Financial Analyst", stream_quant),
+    "market_agent": ("Market Realist", stream_insight),
+}
+
 InvokeAgentFn = Callable[[str, str], Awaitable[dict[str, str]]]
+StreamAgentFn = Callable[[str, str], Iterator[str]]
 
 
 class SessionAccessError(LookupError):
@@ -210,6 +218,142 @@ async def orchestrate_panel(
         "responses": responses,
         "consolidated_summary": consolidated_summary,
     }
+
+
+def _default_stream(agent_id: str, prompt: str) -> Iterator[str]:
+    """Default synchronous stream runner for a persona agent."""
+    _, stream_fn = AGENT_STREAM_SPECS[agent_id]
+    return stream_fn(prompt)
+
+
+async def orchestrate_panel_stream(
+    prompt: str,
+    user_id: str,
+    session_id: Optional[str] = None,
+    session: Optional[dict[str, Any]] = None,
+    stream_fn: Optional[StreamAgentFn] = None,
+    stop_event: Optional[threading.Event] = None,
+) -> AsyncIterator[dict[str, Any]]:
+    """Stream all three personas in parallel, then run supervisor consolidation."""
+    active_session = (
+        session
+        if session is not None
+        else (load_session_context(user_id, session_id) if session_id else None)
+    )
+    streamer = stream_fn or _default_stream
+    cancel_event = stop_event or threading.Event()
+    queue: asyncio.Queue[dict[str, Any]] = asyncio.Queue()
+    loop = asyncio.get_running_loop()
+
+    def _consume_sync_stream(agent_id: str, agent_name: str, enriched_prompt: str) -> None:
+        chunks: list[str] = []
+        try:
+            for delta in streamer(agent_id, enriched_prompt):
+                if cancel_event.is_set():
+                    return
+                if delta:
+                    chunks.append(delta)
+                    loop.call_soon_threadsafe(
+                        queue.put_nowait,
+                        {
+                            "type": "chunk",
+                            "agent_id": agent_id,
+                            "agent_name": agent_name,
+                            "delta": delta,
+                        },
+                    )
+            full_answer = "".join(chunks).strip()
+            if not full_answer:
+                raise RuntimeError(f"{agent_name} returned an empty response.")
+            loop.call_soon_threadsafe(
+                queue.put_nowait,
+                {
+                    "type": "agent_done",
+                    "agent_id": agent_id,
+                    "agent_name": agent_name,
+                    "answer": full_answer,
+                },
+            )
+        except Exception as exc:
+            loop.call_soon_threadsafe(
+                queue.put_nowait,
+                {
+                    "type": "agent_error",
+                    "agent_id": agent_id,
+                    "agent_name": agent_name,
+                    "error": str(exc),
+                    "partial": "".join(chunks),
+                },
+            )
+
+    async def _run_one_agent(agent_id: str) -> None:
+        agent_name, _ = AGENT_STREAM_SPECS[agent_id]
+        try:
+            enriched_prompt = await asyncio.to_thread(
+                build_agent_prompt, prompt, active_session, agent_id
+            )
+            if cancel_event.is_set():
+                return
+            await asyncio.to_thread(_consume_sync_stream, agent_id, agent_name, enriched_prompt)
+        except Exception as exc:
+            loop.call_soon_threadsafe(
+                queue.put_nowait,
+                {
+                    "type": "agent_error",
+                    "agent_id": agent_id,
+                    "agent_name": agent_name,
+                    "error": str(exc),
+                    "partial": "",
+                },
+            )
+
+    tasks = [asyncio.create_task(_run_one_agent(agent_id)) for agent_id in AGENT_STREAM_SPECS]
+    completed_responses: dict[str, dict[str, str]] = {}
+    finished_count = 0
+    total_agents = len(AGENT_STREAM_SPECS)
+
+    try:
+        while finished_count < total_agents:
+            if cancel_event.is_set():
+                return
+            event = await queue.get()
+            event_type = event.get("type")
+            if event_type == "agent_done":
+                completed_responses[event["agent_id"]] = {
+                    "agent_id": event["agent_id"],
+                    "agent_name": event["agent_name"],
+                    "answer": event["answer"],
+                }
+                finished_count += 1
+            elif event_type == "agent_error":
+                finished_count += 1
+            yield event
+
+        await asyncio.gather(*tasks, return_exceptions=True)
+        if cancel_event.is_set():
+            return
+
+        ordered_responses = [
+            completed_responses[agent_id]
+            for agent_id in AGENT_STREAM_SPECS
+            if agent_id in completed_responses
+        ]
+        pitch = (active_session or {}).get("pitch")
+        consolidated_summary = (
+            await asyncio.to_thread(consolidate_assessments, ordered_responses, pitch)
+            if ordered_responses
+            else ""
+        )
+        yield {
+            "type": "done",
+            "responses": ordered_responses,
+            "consolidated_summary": consolidated_summary,
+        }
+    finally:
+        cancel_event.set()
+        for task in tasks:
+            if not task.done():
+                task.cancel()
 
 
 async def orchestrate_agent_chat(

@@ -5,7 +5,7 @@ import { ApiError } from "@/services/api/client";
 import type { PitchSession } from "@/types";
 
 const mockUseSession = vi.fn();
-const mockAnalyzePitch = vi.fn();
+const mockAnalyzePitchStream = vi.fn();
 const mockUpdateSession = vi.fn();
 const mockGetCurrencyRate = vi.fn();
 
@@ -26,10 +26,11 @@ vi.mock("@/hooks/use-sessions", () => ({
 }));
 
 vi.mock("@/services/api/panel", () => ({
+  formatPitchPrompt: (pitch: { startupName: string }) => `PROMPT:${pitch.startupName}`,
   formatFollowUpPrompt: (_p: unknown, _h: unknown, reply: string) => reply,
   formatDirectChatPrompt: (_p: unknown, _h: unknown, msg: string) => msg,
   panelApi: {
-    analyzePitch: (...args: unknown[]) => mockAnalyzePitch(...args),
+    analyzePitchStream: (...args: unknown[]) => mockAnalyzePitchStream(...args),
     updateSession: (...args: unknown[]) => mockUpdateSession(...args),
     getCurrencyRate: (...args: unknown[]) => mockGetCurrencyRate(...args),
     chatWithAgent: vi.fn(),
@@ -96,7 +97,7 @@ describe("Panel Room & Multi-Round Interrogation", () => {
     mockGetCurrencyRate.mockResolvedValue({ base: "USD", target: "INR", rate: 84.5 });
   });
 
-  it("renders all three persona columns and submits a panel defense round", async () => {
+  it("renders all three persona columns and streams a panel defense round", async () => {
     const setSession = vi.fn();
     mockUseSession.mockReturnValue({
       session: makeSession(),
@@ -104,14 +105,28 @@ describe("Panel Room & Multi-Round Interrogation", () => {
       error: null,
       setSession,
     });
-    mockAnalyzePitch.mockResolvedValue({
-      prompt: "We have 40% lower churn.",
-      responses: [
-        { agent_id: "vc_agent", agent_name: "Skeptical VC", answer: "Round 2 VC" },
-        { agent_id: "finance_agent", agent_name: "Financial Analyst", answer: "Round 2 Quant" },
-        { agent_id: "market_agent", agent_name: "Market Realist", answer: "Round 2 Insight" },
-      ],
-    });
+    mockAnalyzePitchStream.mockImplementation(
+      async (_prompt: string, _sessionId: string, handlers: {
+        onChunk?: (id: string, delta: string) => void;
+        onAgentDone?: (id: string, name: string, answer: string) => void;
+        onDone?: (responses: Array<{ agent_id: string; agent_name: string; answer: string }>, summary: string) => void;
+      }) => {
+        handlers.onChunk?.("vc_agent", "Round 2 VC");
+        handlers.onAgentDone?.("vc_agent", "Skeptical VC", "Round 2 VC");
+        handlers.onChunk?.("finance_agent", "Round 2 Quant");
+        handlers.onAgentDone?.("finance_agent", "Financial Analyst", "Round 2 Quant");
+        handlers.onChunk?.("market_agent", "Round 2 Insight");
+        handlers.onAgentDone?.("market_agent", "Market Realist", "Round 2 Insight");
+        handlers.onDone?.(
+          [
+            { agent_id: "vc_agent", agent_name: "Skeptical VC", answer: "Round 2 VC" },
+            { agent_id: "finance_agent", agent_name: "Financial Analyst", answer: "Round 2 Quant" },
+            { agent_id: "market_agent", agent_name: "Market Realist", answer: "Round 2 Insight" },
+          ],
+          "Summary"
+        );
+      }
+    );
     mockUpdateSession.mockResolvedValue({ ...makeSession(), currentRound: 2 });
 
     render(<PanelRoom sessionId="pitch_room_1" />);
@@ -125,7 +140,7 @@ describe("Panel Room & Multi-Round Interrogation", () => {
     fireEvent.click(screen.getByRole("button", { name: /Broadcast to Panel/i }));
 
     await waitFor(() => {
-      expect(mockAnalyzePitch).toHaveBeenCalledTimes(1);
+      expect(mockAnalyzePitchStream).toHaveBeenCalledTimes(1);
       expect(mockUpdateSession).toHaveBeenCalledTimes(1);
     });
   });
@@ -137,7 +152,7 @@ describe("Panel Room & Multi-Round Interrogation", () => {
       error: null,
       setSession: vi.fn(),
     });
-    mockAnalyzePitch.mockRejectedValue(new ApiError("Panel timeout", 502, "Upstream LLM error"));
+    mockAnalyzePitchStream.mockRejectedValue(new ApiError("Panel timeout", 502, "Upstream LLM error"));
 
     render(<PanelRoom sessionId="pitch_room_1" />);
 

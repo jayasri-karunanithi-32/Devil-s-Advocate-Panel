@@ -5,7 +5,6 @@ import { pitchSubmissionSchema } from "@/lib/validation/pitch";
 import { ApiError } from "@/services/api/client";
 
 const mockPush = vi.fn();
-const mockAnalyzePitch = vi.fn();
 const mockCreateSession = vi.fn();
 
 vi.mock("next/navigation", () => ({
@@ -13,9 +12,7 @@ vi.mock("next/navigation", () => ({
 }));
 
 vi.mock("@/services/api/panel", () => ({
-  formatPitchPrompt: (pitch: { startupName: string }) => `PROMPT:${pitch.startupName}`,
   panelApi: {
-    analyzePitch: (...args: unknown[]) => mockAnalyzePitch(...args),
     createSession: (...args: unknown[]) => mockCreateSession(...args),
   },
 }));
@@ -25,7 +22,7 @@ describe("Pitch Submission & Validation", () => {
     vi.clearAllMocks();
   });
 
-  it("validates a complete pitch and submits to analyzePitch and createSession", async () => {
+  it("validates a complete pitch and creates session before navigating to panel room", async () => {
     const validPitch = {
       startupName: "Kinetix AI",
       industry: "Logistics",
@@ -39,14 +36,6 @@ describe("Pitch Submission & Validation", () => {
 
     expect(pitchSubmissionSchema.safeParse(validPitch).success).toBe(true);
 
-    mockAnalyzePitch.mockResolvedValue({
-      prompt: "PROMPT:Kinetix AI",
-      responses: [
-        { agent_id: "vc_agent", agent_name: "Skeptical VC", answer: "VC critique" },
-        { agent_id: "finance_agent", agent_name: "Financial Analyst", answer: "Quant critique" },
-        { agent_id: "market_agent", agent_name: "Market Realist", answer: "Insight critique" },
-      ],
-    });
     mockCreateSession.mockResolvedValue({ id: "pitch_new_1" });
 
     render(<PitchSubmissionForm />);
@@ -62,12 +51,12 @@ describe("Pitch Submission & Validation", () => {
     fireEvent.click(screen.getByRole("button", { name: /Submit to Panel/i }));
 
     await waitFor(() => {
-      expect(mockAnalyzePitch).toHaveBeenCalledTimes(1);
       expect(mockCreateSession).toHaveBeenCalledTimes(1);
+      expect(mockPush).toHaveBeenCalledWith("/pitch/pitch_new_1");
     });
   });
 
-  it("rejects invalid pitch input and shows alert banner when backend fails", async () => {
+  it("rejects invalid pitch input and shows alert banner when session creation fails", async () => {
     const invalidResult = pitchSubmissionSchema.safeParse({
       startupName: "A",
       industry: "",
@@ -79,7 +68,7 @@ describe("Pitch Submission & Validation", () => {
     });
     expect(invalidResult.success).toBe(false);
 
-    mockAnalyzePitch.mockRejectedValue(new ApiError("Backend unavailable", 502, "LLM gateway down"));
+    mockCreateSession.mockRejectedValue(new ApiError("Backend unavailable", 502, "LLM gateway down"));
 
     render(<PitchSubmissionForm />);
     fireEvent.change(screen.getByLabelText(/Startup Name/i), { target: { value: "Kinetix AI" } });

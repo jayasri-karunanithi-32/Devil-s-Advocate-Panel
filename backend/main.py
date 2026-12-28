@@ -1,9 +1,12 @@
 
 import asyncio
+import json
+import threading
 from typing import Any, Callable, Optional
 
-from fastapi import Depends, FastAPI, HTTPException, Response
+from fastapi import Depends, FastAPI, HTTPException, Request, Response
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, Field
 
 from Agents.insight import run_insight
@@ -21,8 +24,10 @@ from services.currency import get_usd_to_inr_rate
 from services.pdf_report import build_report_filename, generate_evaluation_pdf
 from supervisor import (
     SessionAccessError,
+    load_session_context,
     orchestrate_agent_chat,
     orchestrate_panel,
+    orchestrate_panel_stream,
 )
 
 app = FastAPI(title="Devil's Advocate Panel API")
@@ -149,6 +154,57 @@ async def analyze(
         "responses": result["responses"],
         "consolidated_summary": result["consolidated_summary"],
     }
+
+
+@app.post("/analyze/stream")
+async def analyze_stream(
+    request: PromptRequest,
+    http_request: Request,
+    current_user: AuthenticatedUser = Depends(get_current_user),
+):
+    if not request.prompt or not request.prompt.strip():
+        raise HTTPException(status_code=400, detail="Prompt must be a non-empty string.")
+
+    try:
+        session = (
+            load_session_context(current_user.id, request.session_id)
+            if request.session_id
+            else None
+        )
+    except SessionAccessError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    except RuntimeError as exc:
+        raise HTTPException(status_code=502, detail=str(exc)) from exc
+
+    stop_event = threading.Event()
+
+    async def event_generator():
+        try:
+            async for event in orchestrate_panel_stream(
+                prompt=request.prompt,
+                user_id=current_user.id,
+                session_id=request.session_id,
+                session=session,
+                stop_event=stop_event,
+            ):
+                if await http_request.is_disconnected():
+                    stop_event.set()
+                    break
+                yield f"data: {json.dumps(event)}\n\n"
+        except asyncio.CancelledError:
+            stop_event.set()
+        finally:
+            stop_event.set()
+
+    return StreamingResponse(
+        event_generator(),
+        media_type="text/event-stream",
+        headers={
+            "Cache-Control": "no-cache",
+            "Connection": "keep-alive",
+            "X-Accel-Buffering": "no",
+        },
+    )
 
 
 @app.post("/chat/{agent_id}")
