@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import os
 from unittest.mock import AsyncMock, patch
 
@@ -70,3 +71,42 @@ def test_analyze_blank_prompt_returns_400_and_invalid_agent_returns_404() -> Non
 
     assert analyze_res.status_code == 400
     assert chat_res.status_code == 404
+
+
+def test_analyze_stream_endpoint_emits_sse_events_and_validates_blank_prompt() -> None:
+    """POST /analyze/stream emits SSE data frames and rejects blank prompts with 400."""
+    token = make_hs256_token()
+
+    async def fake_stream(**_kwargs):
+        yield {"type": "chunk", "agent_id": "vc_agent", "agent_name": "Skeptical VC", "delta": "Hello "}
+        yield {"type": "agent_done", "agent_id": "vc_agent", "agent_name": "Skeptical VC", "answer": "Hello"}
+        yield {
+            "type": "done",
+            "responses": [{"agent_id": "vc_agent", "agent_name": "Skeptical VC", "answer": "Hello"}],
+            "consolidated_summary": "Summary",
+        }
+
+    with (
+        patch.dict(os.environ, {"SUPABASE_URL": TEST_SUPABASE_URL, "SUPABASE_JWT_SECRET": TEST_JWT_SECRET}),
+        patch("main.orchestrate_panel_stream", side_effect=fake_stream),
+    ):
+        stream_res = client.post(
+            "/analyze/stream",
+            json={"prompt": "B2B supply chain SaaS"},
+            headers={"Authorization": f"Bearer {token}"},
+        )
+        blank_res = client.post(
+            "/analyze/stream",
+            json={"prompt": "   "},
+            headers={"Authorization": f"Bearer {token}"},
+        )
+
+    assert stream_res.status_code == 200
+    assert stream_res.headers["content-type"].startswith("text/event-stream")
+    frames = [
+        json.loads(line.removeprefix("data: "))
+        for line in stream_res.text.splitlines()
+        if line.startswith("data: ")
+    ]
+    assert [f["type"] for f in frames] == ["chunk", "agent_done", "done"]
+    assert blank_res.status_code == 400

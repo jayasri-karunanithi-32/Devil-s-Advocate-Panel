@@ -8,6 +8,7 @@ from .supervisor import (
     load_session_context,
     orchestrate_agent_chat,
     orchestrate_panel,
+    orchestrate_panel_stream,
     summarize_older_messages,
 )
 
@@ -19,5 +20,6 @@ __all__ = [
     "load_session_context",
     "orchestrate_agent_chat",
     "orchestrate_panel",
+    "orchestrate_panel_stream",
     "summarize_older_messages",
 ]

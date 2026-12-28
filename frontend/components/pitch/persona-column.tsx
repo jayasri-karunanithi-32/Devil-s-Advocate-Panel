@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import {
   AlertCircle,
   Check,
@@ -67,6 +67,8 @@ interface PersonaColumnProps {
   directMessages: PanelMessage[];
   isThinking: boolean;
   isHighlighted: boolean;
+  streamingText?: string;
+  streamingRound?: number | null;
   onSendDirect: (agentId: AgentId, text: string) => Promise<boolean>;
   onDeleteDirect: (agentId: AgentId) => Promise<void>;
   isDeleting: boolean;
@@ -80,6 +82,8 @@ export function PersonaColumn({
   directMessages,
   isThinking,
   isHighlighted,
+  streamingText = "",
+  streamingRound = null,
   onSendDirect,
   onDeleteDirect,
   isDeleting,
@@ -88,8 +92,17 @@ export function PersonaColumn({
 }: PersonaColumnProps) {
   const [draft, setDraft] = useState("");
   const [confirmDelete, setConfirmDelete] = useState(false);
+  const analysisScrollRef = useRef<HTMLDivElement | null>(null);
 
-  const hasAnyResponse = panelMessages.length > 0 || directMessages.length > 0;
+  const isStreamingActive = Boolean(streamingText) || (isThinking && streamingRound !== null);
+  const hasAnyResponse =
+    panelMessages.length > 0 || directMessages.length > 0 || Boolean(streamingText);
+
+  useEffect(() => {
+    if (isStreamingActive && analysisScrollRef.current) {
+      analysisScrollRef.current.scrollTop = analysisScrollRef.current.scrollHeight;
+    }
+  }, [isStreamingActive, streamingText]);
 
   async function handleSubmit(e: React.FormEvent) {
     e.preventDefault();
@@ -142,31 +155,58 @@ export function PersonaColumn({
       </div>
 
       {/* Original & Panel Analysis Section */}
-      <div className="flex-1 space-y-4 overflow-y-auto p-4 max-h-[420px]">
-        {panelMessages.length === 0 ? (
+      <div
+        ref={analysisScrollRef}
+        className="flex-1 space-y-4 overflow-y-auto p-4 max-h-[420px]"
+      >
+        {panelMessages.length === 0 && !isStreamingActive ? (
           <p className="text-xs text-muted italic">
             No panel analysis recorded yet for {agent.code}.
           </p>
         ) : (
-          panelMessages.map((msg) => (
-            <div
-              key={msg.id}
-              className="rounded-lg border border-border/80 bg-surface/70 p-3.5 space-y-2.5"
-            >
-              <div className="flex items-center justify-between gap-2">
-                <span className="text-[11px] font-semibold uppercase tracking-wider text-gold">
-                  Round {msg.round} Analysis
-                </span>
-                <div className="flex items-center gap-2">
-                  <span className="text-[11px] text-muted">
-                    {formatTime(msg.createdAt)}
+          <>
+            {panelMessages.map((msg) => (
+              <div
+                key={msg.id}
+                className="rounded-lg border border-border/80 bg-surface/70 p-3.5 space-y-2.5"
+              >
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-[11px] font-semibold uppercase tracking-wider text-gold">
+                    Round {msg.round} Analysis
                   </span>
-                  <CopyButton text={msg.content} label={`Copy ${agent.code} response`} />
+                  <div className="flex items-center gap-2">
+                    <span className="text-[11px] text-muted">
+                      {formatTime(msg.createdAt)}
+                    </span>
+                    <CopyButton text={msg.content} label={`Copy ${agent.code} response`} />
+                  </div>
                 </div>
+                <MarkdownRenderer content={msg.content} />
               </div>
-              <MarkdownRenderer content={msg.content} />
-            </div>
-          ))
+            ))}
+
+            {isStreamingActive && (
+              <div className="rounded-lg border border-gold/40 bg-surface/70 p-3.5 space-y-2.5">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-[11px] font-semibold uppercase tracking-wider text-gold">
+                    Round {streamingRound ?? 1} Analysis
+                  </span>
+                  <span className="inline-flex items-center gap-1.5 text-[11px] text-gold">
+                    <Loader2 className="h-3 w-3 animate-spin" />
+                    <span>Streaming…</span>
+                  </span>
+                </div>
+                {streamingText ? (
+                  <MarkdownRenderer content={streamingText} />
+                ) : (
+                  <div className="flex items-center gap-2 text-xs text-secondary py-1">
+                    <Loader2 className="h-3.5 w-3.5 animate-spin text-gold" />
+                    <span>Generating {agent.code} analysis…</span>
+                  </div>
+                )}
+              </div>
+            )}
+          </>
         )}
       </div>
 

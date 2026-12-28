@@ -15,9 +15,8 @@ import {
   pitchSubmissionSchema,
   type PitchSubmissionFormValues,
 } from "@/lib/validation/pitch";
-import { formatPitchPrompt, panelApi } from "@/services/api/panel";
+import { panelApi } from "@/services/api/panel";
 import { ApiError } from "@/services/api/client";
-import { generateId } from "@/lib/utils";
 import { Button } from "@/components/ui/button";
 import {
   Card,
@@ -29,7 +28,6 @@ import {
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
-import type { PanelMessage } from "@/types";
 
 export function PitchSubmissionForm() {
   const router = useRouter();
@@ -64,32 +62,10 @@ export function PitchSubmissionForm() {
         businessModel: values.businessModel?.trim() || values.revenueModel,
         additionalDescription: values.additionalDescription?.trim() || "",
       };
-      const prompt = formatPitchPrompt(normalizedValues);
-      const analysis = await panelApi.analyzePitch(prompt);
 
-      const now = new Date().toISOString();
-      const roundOneMessages: PanelMessage[] = analysis.responses.map(
-        (res) => ({
-          id: generateId("msg"),
-          round: 1,
-          authorType: "agent",
-          agentId: res.agent_id,
-          agentName: res.agent_name,
-          content: res.answer,
-          createdAt: now,
-          channel: "panel",
-        })
-      );
-
-      const session = await panelApi.createSession(
-        normalizedValues,
-        roundOneMessages
-      );
+      const session = await panelApi.createSession(normalizedValues, []);
       setCreatedSessionId(session.id);
-
-      setTimeout(() => {
-        router.push(`/pitch/${session.id}`);
-      }, 650);
+      router.push(`/pitch/${session.id}`);
     } catch (error) {
       if (error instanceof ApiError) {
         setSubmitError(error.detail);

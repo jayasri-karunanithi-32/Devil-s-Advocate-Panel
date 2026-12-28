@@ -40,7 +40,7 @@ async function getAuthHeaders(): Promise<Record<string, string>> {
   return {};
 }
 
-async function fetchWithAuth(
+export async function fetchWithAuth(
   path: string,
   options: RequestInit = {}
 ): Promise<Response> {

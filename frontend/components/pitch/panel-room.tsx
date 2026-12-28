@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import {
@@ -28,9 +28,10 @@ import { ApiError } from "@/services/api/client";
 import {
   formatDirectChatPrompt,
   formatFollowUpPrompt,
+  formatPitchPrompt,
   panelApi,
 } from "@/services/api/panel";
-import type { PanelMessage } from "@/types";
+import type { BackendAgentResponse, PanelMessage, SessionStatus } from "@/types";
 
 export function PanelRoom({ sessionId }: { sessionId: string }) {
   const router = useRouter();
@@ -55,8 +56,19 @@ export function PanelRoom({ sessionId }: { sessionId: string }) {
     finance_agent: null,
     market_agent: null,
   });
+  const [streamingContent, setStreamingContent] = useState<Record<AgentId, string>>({
+    vc_agent: "",
+    finance_agent: "",
+    market_agent: "",
+  });
+  const [streamingRound, setStreamingRound] = useState<number | null>(null);
+  const [streamCompletedMessages, setStreamCompletedMessages] = useState<
+    Partial<Record<AgentId, PanelMessage>>
+  >({});
 
   const columnRefs = useRef<Partial<Record<AgentId, HTMLElement | null>>>({});
+  const autoStartedSessionRef = useRef<string | null>(null);
+  const streamAbortRef = useRef<AbortController | null>(null);
 
   useEffect(() => {
     let active = true;
@@ -158,6 +170,176 @@ export function PanelRoom({ sessionId }: { sessionId: string }) {
     }
   }
 
+  useEffect(() => {
+    return () => {
+      streamAbortRef.current?.abort();
+    };
+  }, []);
+
+  const runPanelStream = useCallback(
+    async ({
+      activeSessionId,
+      prompt,
+      round,
+      baseMessages,
+      nextStatus,
+    }: {
+      activeSessionId: string;
+      prompt: string;
+      round: number;
+      baseMessages: PanelMessage[];
+      nextStatus?: SessionStatus;
+    }): Promise<boolean> => {
+      streamAbortRef.current?.abort();
+      const controller = new AbortController();
+      streamAbortRef.current = controller;
+
+      setPanelError(null);
+      setIsPanelSending(true);
+      setStreamingRound(round);
+      setStreamingContent({
+        vc_agent: "",
+        finance_agent: "",
+        market_agent: "",
+      });
+      setStreamCompletedMessages({});
+      setAgentErrors({
+        vc_agent: null,
+        finance_agent: null,
+        market_agent: null,
+      });
+      setThinkingAgents({
+        vc_agent: true,
+        finance_agent: true,
+        market_agent: true,
+      });
+
+      let completedFromServer: BackendAgentResponse[] = [];
+      let hadAgentErrors = false;
+
+      try {
+        await panelApi.analyzePitchStream(
+          prompt,
+          activeSessionId,
+          {
+            onChunk: (agentId, delta) => {
+              setStreamingContent((prev) => ({
+                ...prev,
+                [agentId]: prev[agentId] + delta,
+              }));
+            },
+            onAgentDone: (agentId, agentName, answer) => {
+              const completedMessage: PanelMessage = {
+                id: generateId("msg"),
+                round,
+                authorType: "agent",
+                agentId,
+                agentName,
+                channel: "panel",
+                content: answer,
+                createdAt: new Date().toISOString(),
+              };
+              setThinkingAgents((prev) => ({ ...prev, [agentId]: false }));
+              setStreamingContent((prev) => ({ ...prev, [agentId]: "" }));
+              setStreamCompletedMessages((prev) => ({
+                ...prev,
+                [agentId]: completedMessage,
+              }));
+            },
+            onAgentError: (agentId, errorMsg) => {
+              hadAgentErrors = true;
+              setThinkingAgents((prev) => ({ ...prev, [agentId]: false }));
+              setAgentErrors((prev) => ({ ...prev, [agentId]: errorMsg }));
+            },
+            onDone: (responses) => {
+              completedFromServer = responses;
+            },
+          },
+          controller.signal
+        );
+
+        if (controller.signal.aborted) return false;
+
+        if (completedFromServer.length === 0) {
+          setPanelError(
+            "All investor personas failed to respond. Please try again."
+          );
+          return false;
+        }
+
+        const respTime = new Date().toISOString();
+        const agentMessages: PanelMessage[] = completedFromServer.map((res) => ({
+          id: generateId("msg"),
+          round,
+          authorType: "agent",
+          agentId: res.agent_id,
+          agentName: res.agent_name,
+          channel: "panel",
+          content: res.answer,
+          createdAt: respTime,
+        }));
+
+        const updated = await panelApi.updateSession(activeSessionId, {
+          messages: [...baseMessages, ...agentMessages],
+          currentRound: round,
+          ...(nextStatus ? { status: nextStatus } : {}),
+        });
+        setSession(updated);
+        setStreamCompletedMessages({});
+        setStreamingContent({
+          vc_agent: "",
+          finance_agent: "",
+          market_agent: "",
+        });
+        setStreamingRound(null);
+        return !hadAgentErrors;
+      } catch (error) {
+        if (controller.signal.aborted) return false;
+        setPanelError(
+          error instanceof ApiError
+            ? error.detail
+            : "Failed to reach the investor panel. Your response has been preserved."
+        );
+        return false;
+      } finally {
+        if (streamAbortRef.current === controller) {
+          streamAbortRef.current = null;
+        }
+        setIsPanelSending(false);
+        setThinkingAgents({
+          vc_agent: false,
+          finance_agent: false,
+          market_agent: false,
+        });
+      }
+    },
+    [setSession]
+  );
+
+  useEffect(() => {
+    if (
+      !isLoaded ||
+      !session ||
+      session.messages.length > 0 ||
+      session.currentRound !== 1 ||
+      session.status !== "active"
+    ) {
+      return;
+    }
+    if (autoStartedSessionRef.current === session.id) {
+      return;
+    }
+    autoStartedSessionRef.current = session.id;
+
+    const initialPrompt = formatPitchPrompt(session.pitch);
+    void runPanelStream({
+      activeSessionId: session.id,
+      prompt: initialPrompt,
+      round: 1,
+      baseMessages: [],
+    });
+  }, [isLoaded, session, runPanelStream]);
+
   async function handleFullPanelSubmit(e: React.FormEvent) {
     e.preventDefault();
     if (!session) return;
@@ -167,14 +349,6 @@ export function PanelRoom({ sessionId }: { sessionId: string }) {
       setPanelError("Enter your defense before submitting to the full panel.");
       return;
     }
-
-    setPanelError(null);
-    setIsPanelSending(true);
-    setThinkingAgents({
-      vc_agent: true,
-      finance_agent: true,
-      market_agent: true,
-    });
 
     const nextRound = Math.min(session.currentRound + 1, session.maxRounds);
     const now = new Date().toISOString();
@@ -188,54 +362,27 @@ export function PanelRoom({ sessionId }: { sessionId: string }) {
       createdAt: now,
     };
 
-    try {
-      const panelOnlyHistory = session.messages.filter(
-        (m) => m.channel !== "direct"
-      );
-      const prompt = formatFollowUpPrompt(
-        session.pitch,
-        panelOnlyHistory,
-        trimmed,
-        nextRound
-      );
+    const panelOnlyHistory = session.messages.filter(
+      (m) => m.channel !== "direct"
+    );
+    const prompt = formatFollowUpPrompt(
+      session.pitch,
+      panelOnlyHistory,
+      trimmed,
+      nextRound
+    );
+    const nextStatus =
+      nextRound >= session.maxRounds ? "completed" : session.status;
 
-      const analysis = await panelApi.analyzePitch(prompt, session.id);
-      const respTime = new Date().toISOString();
-      const agentMessages: PanelMessage[] = analysis.responses.map((res) => ({
-        id: generateId("msg"),
-        round: nextRound,
-        authorType: "agent",
-        agentId: res.agent_id,
-        agentName: res.agent_name,
-        channel: "panel",
-        content: res.answer,
-        createdAt: respTime,
-      }));
-
-      const nextStatus =
-        nextRound >= session.maxRounds ? "completed" : session.status;
-
-      const updated = await panelApi.updateSession(session.id, {
-        messages: [...session.messages, founderMessage, ...agentMessages],
-        currentRound: nextRound,
-        status: nextStatus,
-      });
-
-      setSession(updated);
+    const ok = await runPanelStream({
+      activeSessionId: session.id,
+      prompt,
+      round: nextRound,
+      baseMessages: [...session.messages, founderMessage],
+      nextStatus,
+    });
+    if (ok) {
       setPanelReply("");
-    } catch (error) {
-      setPanelError(
-        error instanceof ApiError
-          ? error.detail
-          : "Failed to reach the investor panel. Your response has been preserved."
-      );
-    } finally {
-      setIsPanelSending(false);
-      setThinkingAgents({
-        vc_agent: false,
-        finance_agent: false,
-        market_agent: false,
-      });
     }
   }
 
@@ -401,12 +548,16 @@ export function PanelRoom({ sessionId }: { sessionId: string }) {
         className="grid grid-cols-1 gap-5 lg:grid-cols-3 lg:items-start"
       >
         {AGENT_LIST.map((agent) => {
-          const panelMessages = session.messages.filter(
+          const persistedPanelMessages = session.messages.filter(
             (m) =>
               m.channel !== "direct" &&
               m.authorType === "agent" &&
               m.agentId === agent.id
           );
+          const completedStreamMsg = streamCompletedMessages[agent.id];
+          const panelMessages = completedStreamMsg
+            ? [...persistedPanelMessages, completedStreamMsg]
+            : persistedPanelMessages;
           const directMessages = session.messages.filter(
             (m) =>
               m.channel === "direct" &&
@@ -421,6 +572,8 @@ export function PanelRoom({ sessionId }: { sessionId: string }) {
               directMessages={directMessages}
               isThinking={thinkingAgents[agent.id]}
               isHighlighted={focusedAgent === agent.id}
+              streamingText={streamingContent[agent.id]}
+              streamingRound={streamingRound}
               onSendDirect={handleDirectChat}
               onDeleteDirect={handleDeleteDirectChat}
               isDeleting={deletingAgent === agent.id}
